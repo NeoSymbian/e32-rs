@@ -337,6 +337,16 @@ pub fn chunk_adjust(handle: TInt, op: TChunkAdjust, a1: TInt, a2: TInt) -> TInt 
     }
 }
 
+/// `TChunkCreate::ECode` (`u32std.h`): a local chunk the process may write and execute (`EUserSelfModCode`), for JITs.
+pub const ECHUNK_CODE: u32 = 0x20;
+
+/// `Exec::IMBRange(TAny* aStart, TUint aSize)` (`User::IMB_Range`): make code written to `start..start+size` visible
+/// to instruction fetch on every CPU.
+pub fn imb_range(start: *const u8, size: usize) -> TInt {
+    // SAFETY: the kernel checks the range; it only cleans and invalidates caches.
+    unsafe { exec4::<{ slow::IMB_RANGE }>(start as u32, size as u32, 0, 0) as TInt }
+}
+
 /// `Exec::ChunkBase(TInt aHandle)`: the chunk's address in this process.
 pub fn chunk_base(handle: TInt) -> *mut u8 {
     // SAFETY: plain integer.
