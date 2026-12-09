@@ -82,6 +82,8 @@ pub fn session_share(handle: &mut TInt, mode: TInt) -> TInt {
     }
 }
 
+/// `TObjectType::EChunk` (`u32std.h`).
+pub const EOBJECT_CHUNK: TInt = 2;
 /// `TObjectType::ESession` (`u32std.h:227`).
 pub const EOBJECT_SESSION: TInt = 8;
 

@@ -225,6 +225,17 @@ impl Message {
         ipc::message_open_object(self.raw.i_handle, ipc::EOBJECT_SESSION, param as i32)
     }
 
+    /// Open, in this process, the chunk the client sent as a handle argument in slot `param`
+    /// (`RChunk::Open(RMessagePtr2, TInt, TBool aIsReadOnly = EFalse, …)`): a global chunk the client holds, such as its
+    /// neoui surface handed to another process that draws into it (browser WB7c).
+    pub fn open_chunk(&self, param: usize) -> Result<crate::chunk::Chunk, i32> {
+        let h = ipc::message_open_object(self.raw.i_handle, ipc::EOBJECT_CHUNK, param as i32);
+        if h < 0 {
+            return Err(h);
+        }
+        Ok(crate::chunk::Chunk::from_handle(h))
+    }
+
     /// The secure ID of the client's process (`RMessagePtr2::SecureId`): its EXE's UID3, set by the kernel, so a
     /// server can tell who sent the message.
     pub fn client_sid(&self) -> u32 {
