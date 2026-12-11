@@ -36,6 +36,7 @@ const TESTS: &[Test] = &[
     ("stack_8m", stack_8m),
     ("threads_128", threads_128),
     ("gc_chunk", gc_chunk),
+    ("jit_code", jit_code),
     ("random", secure_random),
 ];
 
@@ -325,6 +326,59 @@ fn gc_chunk() -> Outcome {
     ensure(kept == 0xAB && fresh, || {
         format!("kept {kept:#x}, recommit {c}, fresh {fresh}")
     })
+}
+
+/// WB8d: what SpiderMonkey's JIT needs (`ProcessExecutableMemory` on Symbian). A disconnected local code chunk
+/// (`ECode`, the kernel's `EUserSelfModCode`): commit a page, write `mov r0,#42; bx lr`, `User::IMB_Range`, call it;
+/// decommit and commit the same page, write `mov r0,#7`, call again; patch it in place to `mov r0,#9` and call it
+/// on every CPU (the IMB must reach the other cores' instruction caches).
+fn jit_code() -> Outcome {
+    const BX_LR: u32 = 0xe12f_ff1e;
+    let mov_r0 = |n: u32| 0xe3a0_0000 | n; // mov r0, #n (A32)
+    let info = TChunkCreate {
+        i_att: EDISCONNECTED | sys::ECHUNK_CODE,
+        i_max_size: MIB as i32,
+        ..TChunkCreate::default()
+    };
+    let h = sys::chunk_create(TOwnerType::Process, &info);
+    ensure(h > 0, || format!("create code chunk: {h}"))?;
+    let page = sys::chunk_base(h) as usize + 0x10000;
+    let code = page as *mut u32;
+    let run = |want: u32, what: &str| {
+        // SAFETY: `code` holds an A32 leaf function (`mov r0,#n; bx lr`) made visible by imb_range; a call through
+        // a pointer with bit 0 clear runs it in ARM state.
+        let got = unsafe { core::mem::transmute::<*mut u32, extern "C" fn() -> u32>(code)() };
+        ensure(got == want, || format!("{what}: got {got}, want {want}"))
+    };
+    let write = |n: u32| {
+        // SAFETY: the page is committed (checked by the caller) and ours.
+        unsafe { code.write_volatile(mov_r0(n)) };
+        unsafe { code.add(1).write_volatile(BX_LR) };
+        sys::imb_range(code as *const u8, 8)
+    };
+    let result = (|| {
+        let c = sys::chunk_adjust(h, TChunkAdjust::Commit, 0x10000, 4096);
+        ensure(c == 0, || format!("commit: {c}"))?;
+        let i = write(42);
+        ensure(i == 0, || format!("imb: {i}"))?;
+        run(42, "first call")?;
+        let d = sys::chunk_adjust(h, TChunkAdjust::Decommit, 0x10000, 4096);
+        let c = sys::chunk_adjust(h, TChunkAdjust::Commit, 0x10000, 4096);
+        ensure(d == 0 && c == 0, || format!("decommit {d}, recommit {c}"))?;
+        write(7);
+        run(7, "after recommit")?;
+        write(9);
+        for cpu in 0..thread::cpu_count() {
+            thread::lock_to_cpu(cpu).map_err(|r| format!("pin cpu {cpu}: {r}"))?;
+            let r = run(9, &format!("patched, cpu {cpu}"));
+            thread::unlock_cpu();
+            r?;
+        }
+        dprintln!("jit_code: {:#x} runs on {} cpus", page, thread::cpu_count());
+        Ok(())
+    })();
+    sys::handle_close(h);
+    result
 }
 
 // ---- RNG -----------------------------------------------------------------------------------------------------------

@@ -125,7 +125,8 @@ jobs:
           grep -aF 'test fp_threads ... ok' $s
           grep -a 'neocli: 10 passed, 0 failed' $s
           grep -a 'neocli: server exited Kill 0' $s
-          grep -a 'neowb1: 6 passed, 0 failed' $s
+          grep -a 'neowb1: 7 passed, 0 failed' $s
+          grep -a 'test jit_code ... ok' $s   # WB8d: a JIT's code chunk (write, IMB, call; recommit; patch on every CPU)
           # US2: a TRAP keeps d8-d15 across a leave (NeoTrapFp); virt only: the Syborg kernel has no VFP support
           grep -a 'neotrap: 4 passed, 0 failed' $s
           # US6a: the AArch32 CRC32/AES/SHA instructions give the known answers on each of the 4 CPUs
