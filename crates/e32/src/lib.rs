@@ -22,12 +22,14 @@ extern crate alloc;
 
 pub use e32_sys as sys;
 
+pub mod channel;
 pub mod chunk;
 #[cfg(all(target_arch = "arm", feature = "critical-section"))]
 mod cs;
 pub mod display;
 pub mod event;
 pub mod fs;
+pub mod gpu;
 #[cfg(all(target_arch = "arm", not(target_os = "symbian")))]
 pub mod heap;
 pub mod ipc;
