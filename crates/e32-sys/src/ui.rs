@@ -22,6 +22,8 @@ pub const EKERNEL_HAL_LOCK_THREAD_TO_CPU: TInt = 19;
 pub const KCPU_AFFINITY_ANY: u32 = 0xffff_ffff;
 /// `EHalGroupVariant` (`u32hal.h`): NeoSymbian's own functions are 0x4e00.. (kernel `a64_variant.cpp`).
 pub const EHAL_GROUP_VARIANT: TInt = 1;
+/// `ENeoHalConsoleSet`: a1 = 1 / 0, the kernel log overlaid on screen; needs WriteDeviceData.
+pub const ENEO_HAL_CONSOLE_SET: TInt = 0x4e02;
 /// `ENeoHalPower`: a1 = 0 restart, 1 restart to fastboot, 2 power off; needs PowerMgmt. Returns only on a failure.
 pub const ENEO_HAL_POWER: TInt = 0x4e0b;
 /// `ENeoHalRtcRead`: the PMIC RTC's raw seconds, written as a `TUint32`; KErrNotSupported without one.
@@ -157,6 +159,19 @@ pub fn neo_power(action: TInt) -> TInt {
             EHAL_GROUP_VARIANT,
             ENEO_HAL_POWER,
             action as usize as *mut u8,
+            core::ptr::null_mut(),
+        )
+    }
+}
+
+/// NeoSymbian: show (true) or hide the kernel log on screen. `KErrPermissionDenied` without WriteDeviceData.
+pub fn neo_console_set(on: bool) -> TInt {
+    // SAFETY: the kernel takes the switch as a plain value in a1.
+    unsafe {
+        hal_function(
+            EHAL_GROUP_VARIANT,
+            ENEO_HAL_CONSOLE_SET,
+            usize::from(on) as *mut u8,
             core::ptr::null_mut(),
         )
     }
