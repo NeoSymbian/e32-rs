@@ -487,6 +487,11 @@ impl Fs {
         self.path_op(EFS_MK_DIR, path, 0)
     }
 
+    /// Make directory `path` and any missing parents (`RFs::MkDirAll`); `KErrAlreadyExists` if it is there.
+    pub fn mkdir_all(&self, path: &str) -> Result<(), i32> {
+        self.path_op(EFS_MK_DIR, path, 1)
+    }
+
     /// Remove empty directory `path` (`RFs::RmDir`).
     pub fn rmdir(&self, path: &str) -> Result<(), i32> {
         self.path_op(EFS_RM_DIR, path, 0)

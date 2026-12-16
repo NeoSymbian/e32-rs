@@ -56,6 +56,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "neoseck"
+version = "0.1.0"
+dependencies = [
+ "e32",
+]
+
+[[package]]
 name = "neosrv"
 version = "0.1.0"
 dependencies = [
