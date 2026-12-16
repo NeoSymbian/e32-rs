@@ -86,7 +86,8 @@ pub struct TNeoGpuParam {
     pub i_pad: u32,
 }
 
-/// `KNeoGpuBo*` (`MSM_BO_*`).
+/// `KNeoGpuBo*` (`MSM_BO_*`). v1 makes write-combined buffers only: `BO_CACHED_COHERENT` is refused
+/// (`KErrNotSupported`), `BO_CACHED`/`BO_UNCACHED` are taken as WC.
 pub const BO_SCANOUT: u32 = 0x0000_0001;
 pub const BO_GPU_READ_ONLY: u32 = 0x0000_0002;
 pub const BO_CACHED: u32 = 0x0001_0000;
@@ -133,7 +134,7 @@ pub const PREP_NO_SYNC: u32 = 0x04;
 pub struct TNeoGpuCpuPrep {
     pub i_handle: u32,
     pub i_op: u32,
-    /// absolute, fast counter ns
+    /// relative ns (0 = poll); expiry is `KErrTimedOut`, a faulted submit `KErrAbort`
     pub i_timeout_ns: i64,
 }
 
