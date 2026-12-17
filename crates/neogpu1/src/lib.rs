@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! GX4 on-target tests (`NEOGPU1.EXE`, docs `hardware/gpu.md`): the NeoGpu LDD's uAPI v1 on QEMU `virt`, whose stub
-//! GPU retires every submit at once from a DFC. Reports like neotest: `test <name> ... ok|FAILED: <why>` per test, then
+//! GX4 on-target tests (`NEOGPU1.EXE`, docs `hardware/gpu.md`): the NeoGpu LDD's uAPI v1 on QEMU `virt` (whose stub
+//! GPU retires every submit at once from a DFC) and on the Pixel's Adreno 615 (after GPUINIT and the monitor's `gpu cp`):
+//! every command buffer is CP_NOPs, and `hw_write` runs real CP_MEM_WRITEs on a real GPU only. Reports like neotest: `test <name> ... ok|FAILED: <why>` per test, then
 //! `NEOGPU1 ok` or `neogpu1: P passed, F failed`. Exit code = failures. Run with the command line `child`, it is the
 //! process the `process_death` test kills mid-use.
 #![no_std]
@@ -65,6 +66,7 @@ const TESTS: &[Test] = &[
     ("timeouts", timeouts),
     ("channel_close", channel_close_no_leak),
     ("process_death", process_death_no_leak),
+    ("hw_write", hw_write),
 ];
 
 fn main() -> i32 {
@@ -94,6 +96,36 @@ fn main() -> i32 {
 
 fn open() -> Result<Gpu, String> {
     ok(Gpu::open(), "open")
+}
+
+/// PM4's odd-parity bit: 1 when `v` has an even number of ones.
+const fn parity(v: u32) -> u32 {
+    let v = v ^ (v >> 16);
+    let v = v ^ (v >> 8);
+    let v = v ^ (v >> 4);
+    (0x9669 >> (v & 0xf)) & 1
+}
+
+/// An A6xx type-7 packet header: opcode `op`, `count` payload dwords.
+const fn pkt7(op: u32, count: u32) -> u32 {
+    0x7000_0000 | count | (parity(count) << 15) | (op << 16) | (parity(op) << 23)
+}
+
+const CP_NOP: u32 = 0x10;
+const CP_MEM_WRITE: u32 = 0x3d;
+
+/// A new WC buffer whose every 64 bytes is one CP_NOP packet, so any 64-byte command in it is valid on the real GPU
+/// too (the virt stub never reads it).
+fn ib_new(gpu: &Gpu, size: u64) -> Result<u32, i32> {
+    let h = gpu.gem_new(size, g::BO_WC)?;
+    let m = gpu.map(h)?;
+    // SAFETY: the chunk maps the whole buffer while `m` lives.
+    let words =
+        unsafe { core::slice::from_raw_parts_mut(m.base().cast::<u32>(), size as usize / 4) };
+    for packet in words.chunks_mut(16) {
+        packet[0] = pkt7(CP_NOP, 15);
+    }
+    Ok(h)
 }
 
 fn cmd(idx: u32, offset: u32, size: u32) -> TNeoGpuSubmitCmd {
@@ -308,7 +340,7 @@ fn export_import() -> Outcome {
 
 fn submit_and_wait() -> Outcome {
     let gpu = open()?;
-    let h = ok(gpu.gem_new(4 * KB, g::BO_WC), "gem_new")?;
+    let h = ok(ib_new(&gpu, 4 * KB), "gem_new")?;
     let f1 = ok(submit_one(&gpu, 0, h), "submit")?;
     let f2 = ok(submit_one(&gpu, 0, h), "submit 2")?;
     ensure(f2 == f1 + 1, || format!("fences {f1} {f2}"))?;
@@ -366,7 +398,7 @@ fn submit_and_wait() -> Outcome {
     let f = ok(submit_one(&gpu, q, h), "submit on q")?;
     ok(gpu.wait_fence(q, f, SEC), "wait on q")?;
     // a buffer closed while its submit may still run: the submit keeps it
-    let h2 = ok(gpu.gem_new(4 * KB, g::BO_WC), "gem_new 2")?;
+    let h2 = ok(ib_new(&gpu, 4 * KB), "gem_new 2")?;
     let f = ok(submit_one(&gpu, q, h2), "submit h2")?;
     ok(gpu.gem_close(h2), "close h2 in flight")?;
     ok(gpu.wait_fence(q, f, SEC), "wait h2's")?;
@@ -376,7 +408,7 @@ fn submit_and_wait() -> Outcome {
 
 fn notify_fence() -> Outcome {
     let gpu = open()?;
-    let h = ok(gpu.gem_new(4 * KB, g::BO_WC), "gem_new")?;
+    let h = ok(ib_new(&gpu, 4 * KB), "gem_new")?;
     let mut done = 0;
     for _ in 0..20 {
         let f = ok(submit_one(&gpu, 0, h), "submit")?;
@@ -458,7 +490,7 @@ fn syncobj_timeline() -> Outcome {
     ok(gpu.syncobj_query(&[t], &mut q, 0), "query")?;
     ensure(q[0] == 3, || format!("query {}", q[0]))?;
     // point 5 from a submit, waited for asynchronously before it exists
-    let h = ok(gpu.gem_new(4 * KB, g::BO_WC), "gem_new")?;
+    let h = ok(ib_new(&gpu, 4 * KB), "gem_new")?;
     let handles = [t];
     let points = [5u64];
     let mut w = TNeoGpuSyncobjWait {
@@ -509,7 +541,7 @@ fn syncobj_timeline() -> Outcome {
 
 fn syncobj_in_out() -> Outcome {
     let gpu = open()?;
-    let h = ok(gpu.gem_new(4 * KB, g::BO_WC), "gem_new")?;
+    let h = ok(ib_new(&gpu, 4 * KB), "gem_new")?;
     let one = [bo(h, g::SUBMIT_BO_READ)];
     let c = [cmd(0, 0, 64)];
     let s = ok(gpu.syncobj_create(false), "create")?;
@@ -563,7 +595,7 @@ fn syncobj_export_import() -> Outcome {
     let gpu = open()?;
     let s = ok(gpu.syncobj_create(false), "create")?;
     expect_err(gpu.syncobj_export(s), KERR_ARGUMENT, "export, no fence")?;
-    let h = ok(gpu.gem_new(4 * KB, g::BO_WC), "gem_new")?;
+    let h = ok(ib_new(&gpu, 4 * KB), "gem_new")?;
     ok(
         gpu.submit(
             0,
@@ -628,7 +660,7 @@ fn busy_channel() -> Outcome {
     let gpu = open()?;
     let mut hs = Vec::new();
     for _ in 0..4 {
-        hs.push(ok(gpu.gem_new(256 * KB, g::BO_WC), "gem_new")?);
+        hs.push(ok(ib_new(&gpu, 256 * KB), "gem_new")?);
     }
     let _map = ok(gpu.map(hs[0]), "map")?;
     let q = ok(gpu.queue_new(0, 0), "queue")?;
@@ -664,7 +696,7 @@ fn child() -> i32 {
     let Ok(gpu) = Gpu::open() else { return 1 };
     let mut hs = Vec::new();
     for _ in 0..4 {
-        match gpu.gem_new(256 * KB, g::BO_WC) {
+        match ib_new(&gpu, 256 * KB) {
             Ok(h) => hs.push(h),
             Err(e) => return e,
         }
@@ -694,6 +726,60 @@ fn child() -> i32 {
         }
     }
     0
+}
+
+/// One CP_MEM_WRITE of `value` to GPU address `to`, from 64 bytes at offset 64 of `ib` (a buffer from `ib_new`),
+/// waited for.
+fn mem_write(gpu: &Gpu, ib: u32, to: u64, value: u32) -> Outcome {
+    let m = ok(gpu.map(ib), "map ib")?;
+    // SAFETY: the chunk maps the whole buffer (4 KB, from ib_new) while `m` lives.
+    let w = unsafe { core::slice::from_raw_parts_mut(m.base().cast::<u32>().add(16), 16) };
+    w[..4].copy_from_slice(&[pkt7(CP_MEM_WRITE, 3), to as u32, (to >> 32) as u32, value]);
+    w[4] = pkt7(CP_NOP, 11);
+    let f = ok(
+        gpu.submit(
+            0,
+            &[bo(ib, g::SUBMIT_BO_READ | g::SUBMIT_BO_WRITE)],
+            &[cmd(0, 64, 64)],
+            &[],
+            &[],
+        ),
+        "submit",
+    )?;
+    ok(gpu.wait_fence(0, f, SEC), "wait")
+}
+
+fn word(gpu: &Gpu, h: u32, at: usize) -> Result<u32, String> {
+    let m = ok(gpu.map(h), "map")?;
+    // SAFETY: `at` is inside the 4 KB buffer, mapped while `m` lives.
+    Ok(unsafe { m.base().cast::<u32>().add(at).read_volatile() })
+}
+
+/// The real GPU only (chip id != 0; the virt stub runs no commands): a command buffer's CP_MEM_WRITE lands in the
+/// channel's buffer, and another channel's write to the same GPU address goes through its own page table, never into
+/// the first channel's buffer.
+fn hw_write() -> Outcome {
+    let a = open()?;
+    if ok(a.param(param::CHIP_ID), "chip id")? == 0 {
+        return Ok(());
+    }
+    let b = open()?;
+    let ha = ok(ib_new(&a, 4 * KB), "gem_new a")?;
+    let hb = ok(ib_new(&b, 4 * KB), "gem_new b")?;
+    let (va, vb) = (ok(a.iova(ha), "iova a")?, ok(b.iova(hb), "iova b")?);
+    mem_write(&a, ha, va + 0x200, 0x600d_000a)?;
+    let got = word(&a, ha, 0x80)?;
+    ensure(got == 0x600d_000a, || format!("a wrote {got:#x}"))?;
+    mem_write(&b, hb, va + 0x200, 0x600d_000b)?;
+    let got = word(&a, ha, 0x80)?;
+    ensure(got == 0x600d_000a, || {
+        format!("b's write reached a: {got:#x}")
+    })?;
+    if va == vb {
+        let got = word(&b, hb, 0x80)?;
+        ensure(got == 0x600d_000b, || format!("b wrote {got:#x}"))?;
+    }
+    Ok(())
 }
 
 fn kill_one_child() -> Outcome {

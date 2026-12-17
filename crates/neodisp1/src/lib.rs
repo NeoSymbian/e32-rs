@@ -140,7 +140,8 @@ fn copies(i: &TNeoDisplayInfo) -> bool {
 fn info() -> Outcome {
     let disp = open()?;
     let i = ok(disp.info(), "info")?;
-    ensure(i.i_width == 539 && i.i_height == 1079, || {
+    // any board's screen (virt 539x1079, the Pixel 1080x2160): the HAL display check below pins it
+    ensure(i.i_width > 0 && i.i_height > 0, || {
         format!("size {}x{}", i.i_width, i.i_height)
     })?;
     ensure(
