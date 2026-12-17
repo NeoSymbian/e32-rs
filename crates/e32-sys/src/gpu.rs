@@ -174,6 +174,10 @@ pub struct TNeoGpuQueueQuery {
     pub i_pad: u32,
 }
 
+/// `MSM_SUBMIT_SYNCOBJ_IN/OUT` in `TNeoGpuSubmit::i_flags`: the in / out sync object arrays are used.
+pub const SUBMIT_SYNCOBJ_IN: u32 = 0x0800_0000;
+pub const SUBMIT_SYNCOBJ_OUT: u32 = 0x0400_0000;
+
 pub const SUBMIT_BO_READ: u32 = 0x0001;
 pub const SUBMIT_BO_WRITE: u32 = 0x0002;
 pub const SUBMIT_BO_DUMP: u32 = 0x0004;
@@ -250,6 +254,11 @@ pub struct TNeoGpuSyncobjRef {
     pub i_flags: u32,
     pub i_point: u64,
 }
+
+/// `MSM_SUBMIT_SYNCOBJ_RESET` in `TNeoGpuSyncobjRef::i_flags`: an in sync object, reset once its fence is taken.
+pub const SYNCOBJ_REF_RESET: u32 = 0x1;
+/// `DRM_SYNCOBJ_QUERY_FLAGS_LAST_SUBMITTED` in `TNeoGpuSyncobjArray::i_flags` (QUERY).
+pub const SYNCOBJ_QUERY_LAST_SUBMITTED: u32 = 0x1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

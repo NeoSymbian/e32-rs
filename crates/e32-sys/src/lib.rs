@@ -38,6 +38,7 @@ pub mod err {
     pub const KERR_NO_MEMORY: i32 = -4;
     pub const KERR_NOT_SUPPORTED: i32 = -5;
     pub const KERR_ARGUMENT: i32 = -6;
+    pub const KERR_BAD_HANDLE: i32 = -8;
     pub const KERR_OVERFLOW: i32 = -9;
     pub const KERR_ALREADY_EXISTS: i32 = -11;
     pub const KERR_PATH_NOT_FOUND: i32 = -12;
@@ -49,6 +50,7 @@ pub mod err {
     pub const KERR_BAD_NAME: i32 = -28;
     pub const KERR_TIMED_OUT: i32 = -33;
     pub const KERR_BAD_DESCRIPTOR: i32 = -38;
+    pub const KERR_ABORT: i32 = -39;
     pub const KERR_PERMISSION_DENIED: i32 = -46;
 }
 
@@ -462,6 +464,27 @@ pub fn process_resume(handle: TInt) {
 pub unsafe fn process_logon(handle: TInt, status: *mut TRequestStatus, rendezvous: bool) {
     // SAFETY: forwarded caller contract.
     unsafe { exec4::<{ slow::PROCESS_LOGON }>(handle as u32, status as u32, rendezvous as u32, 0) };
+}
+
+/// `Exec::ProcessCommandLineLength(KCurrentProcessHandle)`: this process's command line, in UTF-16 characters.
+pub fn process_command_line_length() -> TInt {
+    // SAFETY: plain integer.
+    unsafe {
+        exec4::<{ slow::PROCESS_COMMAND_LINE_LENGTH }>(KCURRENT_PROCESS_HANDLE as u32, 0, 0, 0)
+            as TInt
+    }
+}
+
+/// `Exec::ProcessCommandLine(KCurrentProcessHandle, TDes8&)`: the command line's UTF-16 bytes into `des`.
+///
+/// # Safety
+/// `des` must describe a live buffer of at least twice [`process_command_line_length`] bytes (else the kernel
+/// panics the caller).
+pub unsafe fn process_command_line(des: *mut TPtr8) {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        exec4::<{ slow::PROCESS_COMMAND_LINE }>(KCURRENT_PROCESS_HANDLE as u32, des as u32, 0, 0)
+    };
 }
 
 /// `Exec::ProcessKill(TInt aHandle, TExitType, TInt aReason, const TDesC8* aCategory)` with no category.

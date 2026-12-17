@@ -9,6 +9,8 @@ use crate::{TInt, TRequestStatus};
 
 /// `EHalGroupKernel` (`u32hal.h`).
 pub const EHAL_GROUP_KERNEL: TInt = 0;
+/// `EKernelHalMemoryInfo`: a `TMemoryInfoV1` into the descriptor in a1 (`sutils.cpp:2579`).
+pub const EKERNEL_HAL_MEMORY_INFO: TInt = 0;
 /// `EKernelHalNTickPeriod`: the nanokernel tick in microseconds, written as a raw `TInt` (`sutils.cpp:2630`).
 pub const EKERNEL_HAL_NTICK_PERIOD: TInt = 11;
 /// `EKernelHalFastCounterFrequency` (`u32hal.h:412`): the fast counter's frequency in Hz.
@@ -86,6 +88,41 @@ pub fn display_mode_info() -> Result<TVideoInfoV01, TInt> {
         hal_function(
             EHAL_GROUP_DISPLAY,
             EDISPLAY_HAL_CURRENT_MODE_INFO,
+            (&mut des as *mut TPtr8).cast(),
+            core::ptr::null_mut(),
+        )
+    };
+    if r < 0 { Err(r) } else { Ok(info) }
+}
+
+/// `TMemoryInfoV1` (`e32hal.h`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TMemoryInfoV1 {
+    pub i_total_ram_in_bytes: TInt,
+    pub i_total_rom_in_bytes: TInt,
+    pub i_max_free_ram_in_bytes: TInt,
+    pub i_free_ram_in_bytes: TInt,
+    pub i_internal_disk_ram_in_bytes: TInt,
+    pub i_rom_is_reprogrammable: TInt,
+}
+
+/// The kernel's RAM figures (`HAL::Get(EMemoryRAMFree)` and friends).
+pub fn memory_info() -> Result<TMemoryInfoV1, TInt> {
+    let mut info = TMemoryInfoV1::default();
+    // SAFETY: plain-old-data viewed as bytes; the kernel copies at most its length (Kern::InfoCopy).
+    let bytes = unsafe {
+        core::slice::from_raw_parts_mut(
+            (&mut info as *mut TMemoryInfoV1).cast::<u8>(),
+            core::mem::size_of::<TMemoryInfoV1>(),
+        )
+    };
+    let mut des = TPtr8::new(bytes);
+    // SAFETY: a real TPtr8 over `info`, alive for the call.
+    let r = unsafe {
+        hal_function(
+            EHAL_GROUP_KERNEL,
+            EKERNEL_HAL_MEMORY_INFO,
             (&mut des as *mut TPtr8).cast(),
             core::ptr::null_mut(),
         )

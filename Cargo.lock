@@ -42,6 +42,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "neogpu1"
+version = "0.1.0"
+dependencies = [
+ "e32",
+]
+
+[[package]]
 name = "neopanic"
 version = "0.1.0"
 dependencies = [
