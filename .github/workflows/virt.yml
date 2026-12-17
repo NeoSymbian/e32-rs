@@ -64,7 +64,7 @@ jobs:
           cargo test -p e32-sys -p e32
           cargo arm
           mkdir -p ../build/rust
-          cp target/armv8a-neosymbian-eabi/release/{librust_hello,libneor1,libneopanic,libneotest,libneosrv,libneowb1,libneocpu,libneoseck,libneogpu1}.a ../build/rust/  # neowb1, neocpu: their tests need the AArch64 kernel, so they run on virt only
+          cp target/armv8a-neosymbian-eabi/release/{librust_hello,libneor1,libneopanic,libneotest,libneosrv,libneowb1,libneocpu,libneoseck,libneogpu1,libneodisp1}.a ../build/rust/  # neowb1, neocpu: their tests need the AArch64 kernel, so they run on virt only
           cp symbian/exes.txt symbian/neocli.cpp symbian/neotrap.cpp symbian/neobench.cpp ../build/rust/
 
       - name: Fetch the Symbian sources
@@ -90,7 +90,7 @@ jobs:
         working-directory: build
         run: KERNEL=src/oss.FCL.sf.os.kernelhwsrv ./neo kernel qemu
 
-      - name: On virt, run neohello, neor1, neopanic, neotest, neor1c (pushed to C:), neocli, neowb1, neotrap, neocpu, neobench, neoseck (C:), neogpu1 through fshell
+      - name: On virt, run neohello, neor1, neopanic, neotest, neor1c (pushed to C:), neocli, neowb1, neotrap, neocpu, neobench, neoseck (C:), neogpu1, neodisp1 through fshell
         working-directory: build
         shell: bash
         run: |
@@ -99,7 +99,7 @@ jobs:
           K=$PWD/src/oss.FCL.sf.os.kernelhwsrv
           docker run --rm --user "$(id -u):$(id -g)" -v "$K:/kernel" -v "$PWD/../kernelhwsrv/baseport/arm64/tools:/tools:ro" \
             -v neosymbian-build:/vol:ro -e OUT=/kernel/out/ekern-qemu "$BUILD_IMAGE" python3 /tools/test-fshell-qemu.py 900 \
-            --cdrive /vol --run neohello --run neor1 --run neopanic --run neotest --run neor1c --run neocli --run neowb1 --run neotrap --run neocpu --run neobench --run neoseck --run neogpu1 |
+            --cdrive /vol --run neohello --run neor1 --run neopanic --run neotest --run neor1c --run neocli --run neowb1 --run neotrap --run neocpu --run neobench --run neoseck --run neogpu1 --run neodisp1 |
             tee out/virt.log
           cp "$K/out/ekern-qemu/serial.log" out/virt-serial.log
 
@@ -141,6 +141,9 @@ jobs:
           # GX4: the NeoGpu LDD on virt's stub GPU (fences retire from a DFC): buffers, fences, sync objects, cleanup
           grep -q '^test-fshell-qemu: run neogpu1 -> 0$' $v
           grep -a 'NEOGPU1 ok' $s
+          # DP2: the NeoDisplay LDD on virt (a CPU copy into ramfb, a 60 Hz timer): presents, vsync, cleanup
+          grep -q '^test-fshell-qemu: run neodisp1 -> 0$' $v
+          grep -a 'NEODISP1 ok' $s
           grep -a 'neobench: crc ok' $s
           grep -aE 'neobench: [0-9]+ passed, 0 failed' $s
           # ST0: PlatSec refuses a C: EXE with no capabilities (\sys write/read, another SID's private dir, a

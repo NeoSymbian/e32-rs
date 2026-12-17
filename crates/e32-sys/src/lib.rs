@@ -10,6 +10,7 @@
 #![no_std]
 
 pub mod des;
+pub mod display;
 pub mod execs;
 pub mod gpu;
 pub mod ipc;
