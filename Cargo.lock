@@ -35,7 +35,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodisp1"
+version = "0.1.0"
+dependencies = [
+ "e32",
+]
+
+[[package]]
 name = "neoecho"
+version = "0.1.0"
+dependencies = [
+ "e32",
+]
+
+[[package]]
+name = "neogpu1"
 version = "0.1.0"
 dependencies = [
  "e32",

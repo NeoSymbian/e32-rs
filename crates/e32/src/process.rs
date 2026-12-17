@@ -2,7 +2,7 @@
 //! This process (exit, panic, rendezvous) and others ([`Process`]).
 
 use crate::ipc::Session;
-use crate::sys::{self, TIpcArgs, TPtr8, TPtrC16, ipc, ipc::TLdrInfo};
+use crate::sys::{self, TIpcArgs, TPtr8, TPtrC16, TRequestStatus, ipc, ipc::TLdrInfo};
 use alloc::vec::Vec;
 
 /// Complete the `RProcess::Rendezvous` requests of whoever waits on this process with `reason` — a server
@@ -46,6 +46,21 @@ pub fn panic(category: &str, reason: i32) -> ! {
     loop {
         core::hint::spin_loop();
     }
+}
+
+/// This process's command line (what [`Process::spawn`] gave it), lossily decoded.
+pub fn command_line() -> alloc::string::String {
+    let n = sys::process_command_line_length().max(0) as usize;
+    let mut buf: Vec<u16> = alloc::vec![0; n];
+    // SAFETY: u16s viewed as bytes, alive for the call.
+    let bytes = unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), n * 2) };
+    let mut des = TPtr8::new(bytes);
+    // SAFETY: `des` has room for the whole command line.
+    unsafe { sys::process_command_line(&mut des) };
+    let len = des.len() / 2;
+    char::decode_utf16(buf[..len].iter().copied())
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
 }
 
 /// Another process, started with [`Process::spawn`] (`RProcess::Create` + the loader). Closed on drop (the process
@@ -92,6 +107,19 @@ impl Process {
     /// End it with `reason` (exit type Kill).
     pub fn kill(&self, reason: i32) {
         sys::process_kill(self.handle, sys::TExitType::Kill, reason);
+    }
+
+    /// `RProcess::Logon` / `Rendezvous`: `status` completes with the exit reason, or with `rendezvous`, the reason
+    /// it passes to [`rendezvous`].
+    ///
+    /// # Safety
+    /// `status` must stay valid and not move until it completes.
+    pub unsafe fn logon(&self, status: *mut TRequestStatus, rendezvous: bool) {
+        // SAFETY: forwarded caller contract; set pending first, as the kernel expects.
+        unsafe {
+            status.write(TRequestStatus::pending());
+            sys::process_logon(self.handle, status, rendezvous);
+        }
     }
 
     /// Its kernel ID (`RProcess::Id`), as [`crate::server::Message::client_process_id`] reports it for the messages it

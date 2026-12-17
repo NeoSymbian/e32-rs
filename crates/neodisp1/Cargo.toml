@@ -1,0 +1,15 @@
+[package]
+name = "neodisp1"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "DP2 on-target tests of the NeoDisplay LDD (uAPI v1) on QEMU virt: info, buffers, presents, vsync, cleanup"
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+
+[dependencies]
+e32.workspace = true

@@ -13,3 +13,5 @@ NEOTRAP.EXE    0xE0001009  -                  rust/neotrap.cpp
 NEOCPU.EXE     0xE000100A  libneocpu.a
 NEOBENCH.EXE   0xE000100B  -                  rust/neobench.cpp
 NEOSECK.EXE    0xE000100C  libneoseck.a       drive=c
+NEOGPU1.EXE    0xE000100D  libneogpu1.a
+NEODISP1.EXE   0xE000100E  libneodisp1.a

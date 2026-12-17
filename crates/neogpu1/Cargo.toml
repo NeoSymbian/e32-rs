@@ -1,0 +1,15 @@
+[package]
+name = "neogpu1"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "GX4 on-target tests of the NeoGpu LDD (uAPI v1) on QEMU virt's stub GPU: buffers, fences, sync objects, cleanup"
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+
+[dependencies]
+e32.workspace = true

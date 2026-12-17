@@ -10,7 +10,9 @@
 #![no_std]
 
 pub mod des;
+pub mod display;
 pub mod execs;
+pub mod gpu;
 pub mod ipc;
 pub mod ui;
 
@@ -37,6 +39,7 @@ pub mod err {
     pub const KERR_NO_MEMORY: i32 = -4;
     pub const KERR_NOT_SUPPORTED: i32 = -5;
     pub const KERR_ARGUMENT: i32 = -6;
+    pub const KERR_BAD_HANDLE: i32 = -8;
     pub const KERR_OVERFLOW: i32 = -9;
     pub const KERR_ALREADY_EXISTS: i32 = -11;
     pub const KERR_PATH_NOT_FOUND: i32 = -12;
@@ -48,6 +51,7 @@ pub mod err {
     pub const KERR_BAD_NAME: i32 = -28;
     pub const KERR_TIMED_OUT: i32 = -33;
     pub const KERR_BAD_DESCRIPTOR: i32 = -38;
+    pub const KERR_ABORT: i32 = -39;
     pub const KERR_PERMISSION_DENIED: i32 = -46;
 }
 
@@ -316,6 +320,51 @@ pub fn timer_cancel(handle: TInt) {
     unsafe { exec4::<{ slow::TIMER_CANCEL }>(handle as u32, 0, 0, 0) };
 }
 
+// ---- logical channels (RBusLogicalChannel) -----------------------------------------------------------------------
+
+/// `KNullUnit` (`e32const.h`): a channel on a device without units.
+pub const KNULL_UNIT: TInt = -1;
+/// `KMaxTInt`: the `ChannelRequest` function number that means DoCancel (`us_exec.cpp`).
+pub const KMAX_TINT: TInt = 0x7FFF_FFFF;
+
+/// `TChannelCreateInfo8` (`u32std.h`), 16 bytes: `iVersion` is a `TVersion` (`TInt8, TInt8, TInt16`), here packed.
+#[repr(C)]
+#[derive(Debug)]
+pub struct TChannelCreateInfo8 {
+    pub i_version: TInt,
+    pub i_unit: TInt,
+    pub i_physical_device: *const TPtrC8,
+    pub i_info: *const TPtrC8,
+}
+
+/// `Exec::ChannelCreate(const TDesC8& aLogicalDevice, TChannelCreateInfo8&, TInt aType)`: a handle or a negative
+/// error (`RBusLogicalChannel::DoCreate`, `us_ksvr.cpp`).
+///
+/// # Safety
+/// The descriptors `info` points at must be null or valid for the call.
+pub unsafe fn channel_create(name: &TPtrC8, info: &TChannelCreateInfo8, owner: TOwnerType) -> TInt {
+    // SAFETY: `name` and `info` live through the call; the caller vouches for info's pointers.
+    unsafe {
+        exec4::<{ slow::CHANNEL_CREATE }>(
+            name as *const _ as u32,
+            info as *const _ as u32,
+            owner as u32,
+            0,
+        ) as TInt
+    }
+}
+
+/// `Exec::ChannelRequest(TInt aHandle, TInt aFunction, TAny* a1, TAny* a2)`: DoControl as is; DoRequest passes
+/// `~aReqNo`, the `TRequestStatus*` and a pointer to `{a1, a2}`; DoCancel passes [`KMAX_TINT`] and the mask
+/// (`us_exec.cpp`).
+///
+/// # Safety
+/// `a1` and `a2` must be what the driver's function expects, valid for as long as it uses them.
+pub unsafe fn channel_request(handle: TInt, function: TInt, a1: u32, a2: u32) -> TInt {
+    // SAFETY: forwarded caller contract.
+    unsafe { exec4::<{ slow::CHANNEL_REQUEST }>(handle as u32, function as u32, a1, a2) as TInt }
+}
+
 // ---- chunks ------------------------------------------------------------------------------------------------------
 
 /// `TChunkCreate::EGlobal` (`u32std.h:169-185`): a global chunk. Unnamed, it is "protected": not findable by name,
@@ -416,6 +465,27 @@ pub fn process_resume(handle: TInt) {
 pub unsafe fn process_logon(handle: TInt, status: *mut TRequestStatus, rendezvous: bool) {
     // SAFETY: forwarded caller contract.
     unsafe { exec4::<{ slow::PROCESS_LOGON }>(handle as u32, status as u32, rendezvous as u32, 0) };
+}
+
+/// `Exec::ProcessCommandLineLength(KCurrentProcessHandle)`: this process's command line, in UTF-16 characters.
+pub fn process_command_line_length() -> TInt {
+    // SAFETY: plain integer.
+    unsafe {
+        exec4::<{ slow::PROCESS_COMMAND_LINE_LENGTH }>(KCURRENT_PROCESS_HANDLE as u32, 0, 0, 0)
+            as TInt
+    }
+}
+
+/// `Exec::ProcessCommandLine(KCurrentProcessHandle, TDes8&)`: the command line's UTF-16 bytes into `des`.
+///
+/// # Safety
+/// `des` must describe a live buffer of at least twice [`process_command_line_length`] bytes (else the kernel
+/// panics the caller).
+pub unsafe fn process_command_line(des: *mut TPtr8) {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        exec4::<{ slow::PROCESS_COMMAND_LINE }>(KCURRENT_PROCESS_HANDLE as u32, des as u32, 0, 0)
+    };
 }
 
 /// `Exec::ProcessKill(TInt aHandle, TExitType, TInt aReason, const TDesC8* aCategory)` with no category.
@@ -535,6 +605,7 @@ mod tests {
         assert_eq!(size_of::<TChunkCreate>(), 24);
         if size_of::<usize>() == 4 {
             assert_eq!(size_of::<SThreadCreateInfo>(), 64);
+            assert_eq!(size_of::<TChannelCreateInfo8>(), 16);
         }
     }
 
@@ -548,6 +619,8 @@ mod tests {
         assert_eq!(slow::SESSION_SEND_SYNC, 77);
         assert_eq!(slow::THREAD_CREATE, 104);
         assert_eq!(slow::CHUNK_CREATE, 107);
+        assert_eq!(slow::CHANNEL_CREATE, 0x84);
+        assert_eq!(slow::CHANNEL_REQUEST, 0x0a);
         assert_eq!(fast::WAIT_FOR_ANY_REQUEST, execs::EXECUTIVE_FAST);
         assert_eq!(fast::HEAP, execs::EXECUTIVE_FAST | 1);
     }
