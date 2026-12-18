@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! GX4 on-target tests (`NEOGPU1.EXE`, docs `hardware/gpu.md`): the NeoGpu LDD's uAPI v1 on QEMU `virt` (whose stub
 //! GPU retires every submit at once from a DFC) and on the Pixel's Adreno 615 (after GPUINIT and the monitor's `gpu cp`):
-//! every command buffer is CP_NOPs, and `hw_write` runs real CP_MEM_WRITEs on a real GPU only. Reports like neotest: `test <name> ... ok|FAILED: <why>` per test, then
+//! every command buffer is CP_NOPs, and `hw_write` runs real CP_MEM_WRITEs on a real GPU only (as do `cached`'s GPU
+//! half and `readback`'s 200 MB/s floor, GL5). Reports like neotest: `test <name> ... ok|FAILED: <why>` per test, then
 //! `NEOGPU1 ok` or `neogpu1: P passed, F failed`. Exit code = failures. Run with the command line `child`, it is the
 //! process the `process_death` test kills mid-use.
 #![no_std]
@@ -24,7 +25,7 @@ use e32::sys::gpu::{
     TNeoGpuWait, param,
 };
 use e32::sys::{TRequestStatus, ui};
-use e32::time::{millis, sleep};
+use e32::time::{counter_us, fast_counter, fast_counter_hz, millis, sleep};
 
 e32::main!(main);
 
@@ -67,6 +68,8 @@ const TESTS: &[Test] = &[
     ("channel_close", channel_close_no_leak),
     ("process_death", process_death_no_leak),
     ("hw_write", hw_write),
+    ("cached", cached_bo),
+    ("readback", readback),
 ];
 
 fn main() -> i32 {
@@ -113,6 +116,7 @@ const fn pkt7(op: u32, count: u32) -> u32 {
 
 const CP_NOP: u32 = 0x10;
 const CP_MEM_WRITE: u32 = 0x3d;
+const CP_MEM_TO_MEM: u32 = 0x73;
 
 /// A new WC buffer whose every 64 bytes is one CP_NOP packet, so any 64-byte command in it is valid on the real GPU
 /// too (the virt stub never reads it).
@@ -813,4 +817,115 @@ fn process_death_no_leak() -> Outcome {
     ensure(before - after < 1024 * 1024, || {
         format!("free RAM {before} -> {after}")
     })
+}
+
+/// GL5: a cached buffer. Everywhere: GEM_NEW takes `BO_CACHED`, GET_FLAGS reports it, it maps zeroed, CPU_PREP and
+/// CPU_FINI answer. On the real GPU the driver's maintenance makes both directions right with no help from the user:
+/// the CP runs a command buffer the CPU wrote into the cached buffer (cleaned at SUBMIT) and copies a word the CPU
+/// wrote there into a WC buffer; it writes a word whose line the CPU had cached, and after CPU_PREP the CPU reads the
+/// GPU's value, not its stale line.
+fn cached_bo() -> Outcome {
+    let gpu = open()?;
+    let h = ok(gpu.gem_new(4 * KB, g::BO_CACHED), "gem_new")?;
+    ensure(
+        ok(gpu.gem_info(h, g::info::GET_FLAGS), "flags")? == u64::from(g::BO_CACHED),
+        || "flags".into(),
+    )?;
+    let m = ok(gpu.map(h), "map")?;
+    // SAFETY: the chunk maps the whole 4 KB buffer while `m` lives.
+    let w = unsafe { core::slice::from_raw_parts_mut(m.base().cast::<u32>(), 1024) };
+    ensure(w.iter().all(|&x| x == 0), || "not zeroed".into())?;
+    ok(
+        gpu.cpu_prep(h, g::PREP_READ | g::PREP_WRITE, SEC),
+        "cpu_prep",
+    )?;
+    ok(gpu.cpu_fini(h), "cpu_fini")?;
+    if ok(gpu.param(param::CHIP_ID), "chip id")? == 0 {
+        return Ok(());
+    }
+    let out = ok(ib_new(&gpu, 4 * KB), "gem_new wc")?;
+    let (va, vo) = (ok(gpu.iova(h), "iova")?, ok(gpu.iova(out), "iova wc")?);
+    let (src, dst, gpu_dst) = (va + 0x400, vo + 0x200, va + 0x800);
+    w[0x100] = 0xcafe_0001; // the word the GPU copies
+    // the 64-byte command at offset 64: copy src -> dst, write gpu_dst, pad with a NOP
+    w[16..32].copy_from_slice(&[
+        pkt7(CP_MEM_TO_MEM, 5),
+        0,
+        dst as u32,
+        (dst >> 32) as u32,
+        src as u32,
+        (src >> 32) as u32,
+        pkt7(CP_MEM_WRITE, 3),
+        gpu_dst as u32,
+        (gpu_dst >> 32) as u32,
+        0x600d_000c,
+        pkt7(CP_NOP, 5),
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]);
+    // SAFETY: inside the mapped buffer; pulls gpu_dst's line into the CPU's cache (a zero)
+    let stale = unsafe { core::ptr::read_volatile(&w[0x200]) };
+    let f = ok(
+        gpu.submit(
+            0,
+            &[
+                bo(h, g::SUBMIT_BO_READ | g::SUBMIT_BO_WRITE),
+                bo(out, g::SUBMIT_BO_WRITE),
+            ],
+            &[cmd(0, 64, 64)],
+            &[],
+            &[],
+        ),
+        "submit",
+    )?;
+    ok(gpu.wait_fence(0, f, SEC), "wait")?;
+    let got = word(&gpu, out, 0x80)?;
+    ensure(got == 0xcafe_0001, || {
+        format!("GPU read {got:#x} from the CPU's write")
+    })?;
+    ok(gpu.cpu_prep(h, g::PREP_READ, SEC), "cpu_prep after")?;
+    // SAFETY: inside the mapped buffer.
+    let got = unsafe { core::ptr::read_volatile(&w[0x200]) };
+    ensure(got == 0x600d_000c, || {
+        format!("CPU read {got:#x} (before {stale:#x}) of the GPU's write")
+    })
+}
+
+/// GL5(5): the CPU's read speed of a 4 MB buffer, WC against CACHED (each cached pass after a CPU_PREP, its
+/// invalidate counted in). Logs `neogpu1: read-back wc N MB/s, cached N MB/s`; on the real GPU cached must reach
+/// 200 MB/s.
+fn readback() -> Outcome {
+    const SIZE: usize = 4 << 20;
+    let gpu = open()?;
+    let hz = fast_counter_hz();
+    let rate = |flags: u32, rounds: u32| -> Result<u32, String> {
+        let h = ok(gpu.gem_new(SIZE as u64, flags), "gem_new")?;
+        let m = ok(gpu.map(h), "map")?;
+        // SAFETY: the chunk maps the whole buffer while `m` lives.
+        let words = unsafe { core::slice::from_raw_parts(m.base().cast::<u64>(), SIZE / 8) };
+        let mut sum = 0u64;
+        let t0 = fast_counter();
+        for _ in 0..rounds {
+            ok(gpu.cpu_prep(h, g::PREP_READ, SEC), "cpu_prep")?;
+            for w in words {
+                // SAFETY: inside the mapped buffer.
+                sum = sum.wrapping_add(unsafe { core::ptr::read_volatile(w) });
+            }
+        }
+        let us = counter_us(t0, fast_counter(), hz).max(1);
+        drop(m);
+        ok(gpu.gem_close(h), "close")?;
+        ensure(sum == 0, || "not zeroed".into())?;
+        Ok((SIZE as u64 * u64::from(rounds) / u64::from(us)) as u32) // bytes per us = MB/s
+    };
+    let wc = rate(g::BO_WC, 1)?;
+    let cached = rate(g::BO_CACHED, 8)?;
+    dprintln!("neogpu1: read-back wc {} MB/s, cached {} MB/s", wc, cached);
+    if ok(gpu.param(param::CHIP_ID), "chip id")? == 0 {
+        return Ok(());
+    }
+    ensure(cached >= 200, || format!("cached {cached} MB/s"))
 }

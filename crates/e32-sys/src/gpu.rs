@@ -86,8 +86,9 @@ pub struct TNeoGpuParam {
     pub i_pad: u32,
 }
 
-/// `KNeoGpuBo*` (`MSM_BO_*`). v1 makes write-combined buffers only: `BO_CACHED_COHERENT` is refused
-/// (`KErrNotSupported`), `BO_CACHED`/`BO_UNCACHED` are taken as WC.
+/// `KNeoGpuBo*` (`MSM_BO_*`). `BO_WC` (and `BO_UNCACHED`, taken as WC) needs no cache maintenance. `BO_CACHED` (GL5)
+/// is CPU-cached; the Adreno doesn't snoop, so the kernel cleans it at every submit that lists it and invalidates it at
+/// GEM_CPU_PREP: call `cpu_prep` before reading what the GPU wrote. `BO_CACHED_COHERENT` is refused (`KErrNotSupported`).
 pub const BO_SCANOUT: u32 = 0x0000_0001;
 pub const BO_GPU_READ_ONLY: u32 = 0x0000_0002;
 pub const BO_CACHED: u32 = 0x0001_0000;

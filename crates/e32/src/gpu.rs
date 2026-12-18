@@ -78,7 +78,8 @@ impl Gpu {
         if r < 0 { Err(r) } else { Ok(()) }
     }
 
-    /// GEM_NEW: a buffer of `size` bytes (rounded up to 4 KB), `flags` = [`gpu::BO_WC`] (v1 makes WC only); its handle.
+    /// GEM_NEW: a buffer of `size` bytes (rounded up to 4 KB), `flags` = [`gpu::BO_WC`] or [`gpu::BO_CACHED`] (then
+    /// [`cpu_prep`](Self::cpu_prep) before the CPU reads what the GPU wrote); its handle.
     ///
     /// # Errors
     /// `KErrNotSupported` for [`gpu::BO_CACHED_COHERENT`], `KErrArgument` for bad flags or size, `KErrNoMemory`.
@@ -116,7 +117,8 @@ impl Gpu {
         self.gem_info(handle, gpu::info::GET_IOVA)
     }
 
-    /// The buffer mapped in this process (write-combined): a chunk of its own, closed on drop.
+    /// The buffer mapped in this process (write-combined, or cached for [`gpu::BO_CACHED`]): a chunk of its own,
+    /// closed on drop.
     ///
     /// # Errors
     /// `KErrBadHandle`.
@@ -135,7 +137,8 @@ impl Gpu {
     }
 
     /// GEM_CPU_PREP: wait until the GPU is done with the buffer ([`gpu::PREP_READ`]: its writers;
-    /// [`gpu::PREP_WRITE`]: everyone; with [`gpu::PREP_NO_SYNC`], `KErrInUse` instead of waiting).
+    /// [`gpu::PREP_WRITE`]: everyone; with [`gpu::PREP_NO_SYNC`], `KErrInUse` instead of waiting); then, for a
+    /// [`gpu::BO_CACHED`] buffer, drop the CPU's cached lines of it so it reads the GPU's writes.
     ///
     /// # Errors
     /// `KErrTimedOut`, `KErrInUse`, `KErrBadHandle`.
